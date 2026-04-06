@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python main.py)",
+      "Bash(pip install:*)",
+      "Bash(E:/Corvit/02_Projects/Corvit-Mid/agentlens/.venv/Scripts/python.exe:*)",
+      "Bash(python:*)",
+      "Bash(uv pip:*)",
+      "Bash(uv run:*)",
+      "Bash(uv sync:*)"
+    ]
+  }
+}
