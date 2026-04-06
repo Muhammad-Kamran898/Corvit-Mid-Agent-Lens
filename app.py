@@ -1,4 +1,4 @@
-"""AgentLens Chatbot - LLM Recommendation Chat Interface."""
+"""AgentLens Chatbot - Ollama (OpenAI-compatible) LLM Recommendation Interface."""
 
 import os
 import requests
@@ -8,23 +8,21 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.table import Table
 
-# Load environment variables from .env
+# Load environment variables
 load_dotenv()
 
 console = Console()
 
-# Initialize OpenAI client
-api_key = os.environ.get("OPENAI_API_KEY")
-if not api_key:
-    raise ValueError(
-        "OPENAI_API_KEY not set. Get your key at https://platform.openai.com/api-keys\n"
-        "Then set it in the .env file as OPENAI_API_KEY=your-key"
-    )
-
-client = OpenAI(api_key=api_key)
+# 🔥 Use Ollama as OpenAI-compatible backend
+client = OpenAI(
+    base_url="http://localhost:11434/v1",
+    api_key="ollama",  # dummy key
+)
 
 
-# Pydantic models for structured output
+# -------------------------------
+# Pydantic Models
+# -------------------------------
 class LLMRecommendation(BaseModel):
     model_name: str
     description: str
@@ -38,11 +36,11 @@ class RecommendationsResponse(BaseModel):
     summary: str | None = None
 
 
-# Web search function using Ollama
+# -------------------------------
+# Web Search (Optional)
+# -------------------------------
 def web_search(query: str) -> str:
-    """Search the web for current LLM information."""
     try:
-        # Using Brave Search API (free tier available)
         brave_api_key = os.environ.get("BRAVE_API_KEY")
         if brave_api_key:
             url = "https://api.search.brave.com/res/v1/web/search"
@@ -52,6 +50,7 @@ def web_search(query: str) -> str:
             }
             params = {"q": query, "count": 10}
             response = requests.get(url, headers=headers, params=params, timeout=10)
+
             if response.status_code == 200:
                 data = response.json()
                 results = []
@@ -60,41 +59,28 @@ def web_search(query: str) -> str:
                         f"- {item.get('title')}: {item.get('description', '')}"
                     )
                 return "\n".join(results) if results else "No results found"
-    except Exception as e:
+    except:
         pass
 
-    # Fallback: Use DuckDuckGo HTML search
-    try:
-        url = "https://html.duckduckgo.com/html/"
-        data = {"q": query}
-        response = requests.post(url, data=data, timeout=10)
-        if response.status_code == 200:
-            from bs4 import BeautifulSoup
-
-            soup = BeautifulSoup(response.text, "html.parser")
-            results = []
-            for result in soup.select(".result__snippet")[:5]:
-                if result.get_text():
-                    results.append(f"- {result.get_text()}")
-            return "\n".join(results) if results else "Search unavailable"
-    except Exception:
-        pass
-
-    return "Web search temporarily unavailable"
+    return "Web search unavailable"
 
 
+# -------------------------------
+# Get Ollama Models
+# -------------------------------
 def get_available_models() -> list[str]:
-    """Get list of available OpenAI models."""
     try:
-        models = client.models.list()
-        return [m.id for m in models.data]
-    except Exception:
-        pass
-    return []
+        res = requests.get("http://localhost:11434/api/tags")
+        data = res.json()
+        return [m["name"] for m in data.get("models", [])]
+    except:
+        return []
 
 
+# -------------------------------
+# Display Table
+# -------------------------------
 def display_recommendations(json_str: str) -> None:
-    """Display recommendations in a formatted table."""
     import json
 
     try:
@@ -102,8 +88,11 @@ def display_recommendations(json_str: str) -> None:
         recommendations = data.get("recommendations", [])
 
         table = Table(
-            title="LLM Recommendations", show_header=True, header_style="bold magenta"
+            title="LLM Recommendations",
+            show_header=True,
+            header_style="bold magenta",
         )
+
         table.add_column("Model Name", style="cyan", width=20)
         table.add_column("Description", style="white", width=30)
         table.add_column("Parameters", style="yellow", width=12)
@@ -125,74 +114,73 @@ def display_recommendations(json_str: str) -> None:
             console.print(f"\n[bold]Summary:[/bold] {summary}")
 
     except Exception:
+        console.print("\nRaw Response:\n")
         console.print(json_str)
 
 
-def chat_with_llm(prompt: str, model: str = "gpt-4o") -> str:
-    """Send prompt to OpenAI and get structured response."""
+# -------------------------------
+# Chat with Ollama (OpenAI format)
+# -------------------------------
+def chat_with_llm(prompt: str, model: str = "llama3.2:latest") -> str:
     try:
         response = client.chat.completions.create(
             model=model,
             messages=[
                 {
                     "role": "system",
-                    "content": """You are AgentLens, an AI assistant specialized in helping developers discover and compare Large Language Models (LLMs) for agentic AI projects and workflows.
+                    "content": """You are AgentLens, an AI assistant specialized in helping developers discover and compare Large Language Models (LLMs).
 
-When a user asks about LLMs for their project or workflow, you must provide recommendations in JSON format with this structure:
+IMPORTANT:
+- Always return ONLY valid JSON
+- No explanation outside JSON
 
+Format:
 {
   "recommendations": [
     {
       "model_name": "Model Name",
       "description": "Brief description",
-      "parameters": "e.g., 70B, 405B",
+      "parameters": "e.g., 7B",
       "key_features": "Feature 1, Feature 2",
       "tool_calling": "Yes/No"
     }
   ],
-  "summary": "Optional brief summary"
+  "summary": "Optional summary"
 }
-
-Guidelines:
-- Always prioritize models with strong function calling capabilities for agentic workflows
-- Include a mix of: OpenAI, Anthropic, Google, Meta, Mistral, and open-source models
-- Consider the user's specific use case (coding, marketing, research, etc.)
-- Mention both cloud APIs and local options when relevant
-- If unsure about specific model capabilities, indicate "Check documentation"
-
-Current LLM landscape knowledge:
-- GPT-4o and Claude 3.5 Sonnet are top-tier for agentic workflows
-- Llama 3.1 models are excellent open-source options
-- Mistral Large 2 and Gemini 2.0 Pro are strong contenders
-
-You can use the web_search tool to get real-time information about the latest LLM releases and capabilities.""",
+""",
                 },
                 {"role": "user", "content": prompt},
             ],
             temperature=0.7,
-            max_tokens=2000,
-            response_format={"type": "json_object"},
+            max_tokens=1500,
         )
+
         return response.choices[0].message.content
+
     except Exception as e:
         return f"Error: {str(e)}"
 
 
+# -------------------------------
+# Main Loop
+# -------------------------------
 def main():
-    """Main chatbot loop."""
     print("=" * 60)
-    print("  AgentLens Chatbot - LLM Discovery Assistant")
+    print("  AgentLens Chatbot (Ollama Local LLMs)")
     print("=" * 60)
-    print("\nAsk me about LLMs for your agentic project!")
-    print("Example: 'I'm building a marketing agent, recommend LLMs'")
+
+    print("\nAsk about LLMs for your project!")
+    print("Example: 'Recommend LLMs for coding agent'")
     print("Type 'quit' to exit.\n")
 
-    # Check OpenAI status
+    # Check Ollama models
     models = get_available_models()
+
     if models:
-        print(f"[+] OpenAI connected. Available models: {', '.join(models[:5])}...")
+        print(f"[+] Ollama connected. Models: {', '.join(models)}")
     else:
-        print("[-] OpenAI not accessible. Check OPENAI_API_KEY.\n")
+        print("[-] Ollama not running or no models found.")
+        print("Run: ollama pull llama3\n")
 
     print("-" * 60)
 
@@ -201,34 +189,25 @@ def main():
             user_input = input("\nYou: ").strip()
 
             if user_input.lower() in ["quit", "exit", "q"]:
-                print("\nGoodbye! Happy building with LLMs!")
+                print("\nGoodbye! 🚀")
                 break
 
             if not user_input:
                 continue
 
-            # Check if user wants web search
-            needs_web_search = any(
+            # Optional web search trigger
+            if any(
                 kw in user_input.lower()
-                for kw in [
-                    "latest",
-                    "newest",
-                    "recent",
-                    "2024",
-                    "2025",
-                    "current",
-                    "best",
-                ]
-            )
-
-            if needs_web_search:
-                print("\n[Searching the web for latest LLM info...]")
-                search_results = web_search(
-                    "latest LLM models 2025 agentic workflows function calling"
+                for kw in ["latest", "new", "2025", "current", "best"]
+            ):
+                print("\n[Web Search]")
+                print(
+                    web_search(
+                        "latest LLM models 2025 agentic workflows function calling"
+                    )
                 )
-                print(f"[Web search results]\n{search_results}\n")
 
-            response = chat_with_llm(user_input)
+            response = chat_with_llm(user_input, model="llama3.2:latest")
             display_recommendations(response)
 
         except KeyboardInterrupt:
